@@ -161,6 +161,7 @@ DB_NAME = os.getenv("MONGO_DB")
 # Collections
 TUMBLING_COLLECTION = os.getenv("MONGO_TUMBLING_COLLECTION", "agg_tumbling_1m")
 SLIDING_COLLECTION = os.getenv("MONGO_SLIDING_COLLECTION", "agg_sliding_30s")
+REGIME_COLLECTION = os.getenv("MONGO_REGIME_COLLECTION", "market_regime_rt")
 
 # GCS Config
 GCS_BUCKET = os.getenv("GCS_BUCKET")
@@ -341,3 +342,31 @@ def grafana_sliding(
         })
 
     return list(reversed(data))
+
+# ==============================
+# ML REGIME LOOKUP
+# ==============================
+@app.get("/ml/regime")
+def get_regime(
+    symbol: str = Query(..., example="BTCUSDT"),
+    limit: int = Query(200, le=1000)
+):
+    """
+    Fetch latest inferred market regimes from MongoDB.
+    """
+    cursor = (
+        db[REGIME_COLLECTION]
+        .find({"symbol": symbol})
+        .sort("window_start", -1)
+        .limit(limit)
+    )
+
+    results = []
+    for doc in cursor:
+        results.append({
+            "time": doc.get("window_start"),
+            "regime_id": doc.get("regime_id"),
+            "confidence": doc.get("confidence"),
+            "model_version": doc.get("model_version")
+        })
+    return list(reversed(results))

@@ -1,5 +1,6 @@
 import os
 import traceback
+from pathlib import Path
 from dotenv import load_dotenv
 from pyspark.sql import SparkSession
 from datetime import datetime, date, timedelta
@@ -14,7 +15,8 @@ from pyspark.sql.types import (
 
 # --- CẤU HÌNH CHUNG VÀ BIẾN MÔI TRƯỜNG ---
 load_dotenv()
-START_DATE_FILE_PATH = "/opt/spark/start_date.txt"
+_HERE = Path(__file__).resolve().parent
+START_DATE_FILE_PATH = str(_HERE.parent / "start_date.txt")
 GOOGLE_APPLICATION_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
 GCP_PROJECT_ID = "decoded-tribute-474915-u9"
 GCS_BUCKET_NAME = "my-project-binance-data-lake"

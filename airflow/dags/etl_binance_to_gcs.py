@@ -8,7 +8,9 @@ from dotenv import load_dotenv
 import time
 # Load dotenv
 load_dotenv()
-os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "/opt/airflow/gcs_key.json"
+# Respect existing credentials; fallback to local gcs.json if not set
+if not os.getenv("GOOGLE_APPLICATION_CREDENTIALS"):
+    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = os.path.join(os.getcwd(), "gcs.json")
 # Bucket name
 GCS_BUCKET_NAME="my-project-binance-data-lake"
 gcs_cred_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
@@ -28,7 +30,7 @@ BINANCE_API_URL = "https://api.binance.com/api/v3/klines"
 
 KLINE_COLUMNS = ["open_time", "open", "high", "low", "close", "volume", 
                  "close_time", "quote_asset_volume", "number_of_trades", 
-                 "taker_buy_base", "taker_buy_quote", "ignore"]
+                 "taker_buy_base_asset_volume", "taker_buy_quote_asset_volume", "ignore"]
 
 def fetch_binance_klines(symbol, start_time_ms, end_time_ms):
     all_klines = []
@@ -90,14 +92,16 @@ def run_etl(date_to_process):
     print(f"Đã tải về {len(all_data_for_day)} dòng. Đang xử lý...")
     df = pd.DataFrame(all_data_for_day)
     df['open_time'] = pd.to_datetime(df['open_time'], unit='ms')
-    numeric_cols = ['open', 'high', 'low', 'close', 'volume', 'quote_asset_volume']
+    numeric_cols = ['open', 'high', 'low', 'close', 'volume', 'quote_asset_volume',
+                    'taker_buy_base_asset_volume', 'taker_buy_quote_asset_volume']
     df[numeric_cols] = df[numeric_cols].apply(pd.to_numeric, errors='coerce')
     df['year'] = df['open_time'].dt.year
     df['month'] = df['open_time'].dt.month
     df['day'] = df['open_time'].dt.day
     df_final = df[['open_time', 'open', 'high', 'low', 'close', 'volume', 
-                   'quote_asset_volume', 'number_of_trades', 'symbol', 
-                   'year', 'month', 'day']]
+                   'quote_asset_volume', 'number_of_trades',
+                   'taker_buy_base_asset_volume', 'taker_buy_quote_asset_volume',
+                   'symbol', 'year', 'month', 'day']]
 
 
     gcs_path = f"{GCS_BUCKET_NAME}/crypto_klines" 

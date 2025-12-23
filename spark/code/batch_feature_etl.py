@@ -1,5 +1,5 @@
 # ============================================================
-# Batch Feature ETL for Crypto Analytics
+# Batch Feature ETL aligned with market_regime contract
 # Reads from BigQuery: crypto_data.binance_klines
 # Writes to BigQuery: crypto_data.binance_features
 # ============================================================
@@ -8,8 +8,13 @@ import os
 from dotenv import load_dotenv
 from pyspark.sql import SparkSession, Window
 from pyspark.sql.functions import (
-    col, avg, stddev, lag, log,
-    hour, broadcast
+    col,
+    stddev,
+    lag,
+    log,
+    when,
+    expr,
+    lit,
 )
 
 # ------------------------------------------------------------
@@ -57,78 +62,62 @@ df.cache()
 print(f"Source count: {df.count()}")
 
 # ------------------------------------------------------------
-# 2. WINDOW FUNCTIONS (SMA, RETURNS, VOLATILITY)
+# 2. FEATURE ENGINEERING TO MATCH ML CONTRACT
 # ------------------------------------------------------------
-window_1h = Window.partitionBy("symbol").orderBy("open_datetime")
-window_24h = window_1h.rowsBetween(-24, 0)
+window_symbol = Window.partitionBy("symbol").orderBy("open_datetime")
+window_vol = window_symbol.rowsBetween(-24, 0)  # moving window for volatility
 
-df_features = df \
-    .withColumn("log_return",
-                log(col("close")) - log(lag("close", 1).over(window_1h))) \
-    .withColumn("sma_24h",
-                avg("close").over(window_24h)) \
-    .withColumn("volatility_24h",
-                stddev("log_return").over(window_24h))
-
-# ------------------------------------------------------------
-# 3. AGGREGATION + PIVOT (Hour × Symbol)
-# ------------------------------------------------------------
-df_hourly = df_features \
-    .withColumn("hour", hour("open_datetime")) \
-    .groupBy("partition_date", "hour") \
-    .pivot("symbol") \
-    .avg("close")
-
-# ------------------------------------------------------------
-# 4. BROADCAST JOIN – COIN METADATA
-# ------------------------------------------------------------
-coin_metadata = spark.createDataFrame([
-    ("BTCUSDT", "Bitcoin", "PoW"),
-    ("ETHUSDT", "Ethereum", "PoS"),
-    ("SOLUSDT", "Solana", "PoS"),
-    ("BNBUSDT", "BNB", "PoSA"),
-], ["symbol", "coin_name", "consensus"])
-
-df_with_meta = df_features.join(
-    broadcast(coin_metadata),
-    on="symbol",
-    how="left"
+df_features = (
+    df
+    .withColumn("window_start", col("open_datetime"))
+    .withColumn("window_end", expr("window_start + interval 1 minute"))
+    .withColumn("log_return", log(col("close")) - log(lag("close", 1).over(window_symbol)))
+    .withColumn("volatility", stddev("log_return").over(window_vol))
+    .withColumn("volume", col("volume"))
+    .withColumn("trade_count", col("number_of_trades"))
+    .withColumn(
+        "buy_sell_imbalance",
+        when(
+            col("volume") > 0,
+            (2 * col("taker_buy_base_asset_volume") - col("volume")) / col("volume")
+        ).otherwise(lit(0.0))
+    )
+    .withColumn(
+        "range_over_close",
+        when(col("close") != 0, (col("high") - col("low")) / col("close")).otherwise(lit(None))
+    )
 )
 
 # ------------------------------------------------------------
-# 5. SORT-MERGE JOIN – SENTIMENT DATA
+# 3. SELECT CONTRACT COLUMNS
 # ------------------------------------------------------------
-sentiment_schema = ["partition_date", "symbol", "sentiment_score"]
-sentiment_data = [
-    ("2024-01-01", "BTCUSDT", 0.35),
-    ("2024-01-01", "ETHUSDT", 0.21),
-]
-
-df_sentiment = spark.createDataFrame(sentiment_data, sentiment_schema) \
-    .withColumn("partition_date", col("partition_date").cast("date"))
-
-df_final = df_with_meta.join(
-    df_sentiment,
-    on=["partition_date", "symbol"],
-    how="left"
+df_out = df_features.select(
+    "symbol",
+    "window_start",
+    "window_end",
+    "log_return",
+    "volatility",
+    "volume",
+    "trade_count",
+    "buy_sell_imbalance",
+    col("partition_date").cast("date").alias("partition_date"),
+    "high",
+    "low",
+    "close"
 )
 
-# ------------------------------------------------------------
-# 6. CACHE + EXPLAIN PLAN
-# ------------------------------------------------------------
-df_final.cache()
+df_out.cache()
 
 print("\n===== EXECUTION PLAN =====")
-df_final.explain(mode="formatted")
-
-print(f"Final feature count: {df_final.count()}")
+df_out.explain(mode="formatted")
+print(f"Final feature count: {df_out.count()}")
 
 # ------------------------------------------------------------
-# 7. WRITE TO BIGQUERY (SERVING / ANALYTICS LAYER)
+# 4. WRITE TO BIGQUERY (SERVING / ANALYTICS LAYER)
 # ------------------------------------------------------------
 print("Writing features to BigQuery...")
 
-df_final.write.format("bigquery") \
+df_out.write.format("bigquery") \
     .option("table", TARGET_TABLE) \
     .option("temporaryGcsBucket", GCS_BUCKET_NAME) \
     .option("partitionField", "partition_date") \

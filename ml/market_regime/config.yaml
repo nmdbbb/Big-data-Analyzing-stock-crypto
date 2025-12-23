@@ -1,0 +1,27 @@
+gcp_project: decoded-tribute-474915-u9
+features_table: crypto_data.binance_features
+offline_output_table: crypto_data.market_regime_offline
+model_bucket: gs://ml-models/market_regime/regime_kmeans_v1
+model_version: regime_kmeans_v1
+feature_version: feat_v1
+symbols:
+  - BTCUSDT
+  - ETHUSDT
+  - BNBUSDT
+  - SOLUSDT
+  - DOGEUSDT
+  - XRPUSDT
+train:
+  start_date: 2024-01-01
+  end_date: 2024-02-01
+  k: 4
+  max_iter: 50
+  seed: 42
+  distance_measure: euclidean
+stream:
+  kafka_bootstrap: ${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092}
+  kafka_topic: binance
+  mongo_uri: ${MONGO_URI}
+  mongo_db: ${MONGO_DB}
+  mongo_collection: market_regime_rt
+  batch_interval: 30 seconds
